@@ -9,7 +9,6 @@
   "plugins": [
     {
       "name": "thinqos",
-      "displayName": "thinqOS Mind",
       "source": "./plugins/thinqos",
       "description": "thinqOS for Claude Code: Mind recall, resume and capture, authorized resource management and agent consultation through MCP. Requires a thinqOS account and the thinqos CLI (uv tool install thinqos).",
       "category": "productivity",
