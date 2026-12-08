@@ -55,7 +55,10 @@ thinqos_detach() {
     shift
     # Double-fork via the ( cmd & ) idiom so the hook's shell does not wait on
     # the job. Same pattern the prime-session self-update path has used since
-    # TOS-1649.
+    # TOS-1649. The background subshell also lets go of the hook's stdin,
+    # stdout and stderr (TOS-8289): it otherwise holds them open until the
+    # job ends, and a host that reads a hook's output until it closes would
+    # wait that long, a minute or more for a reinstall.
     (
         (
             if [ -n "$payload_file" ]; then
@@ -64,7 +67,7 @@ thinqos_detach() {
                 "$@" >/dev/null 2>&1
             fi
             [ -n "$payload_file" ] && rm -f "$payload_file"
-        ) &
+        ) </dev/null >/dev/null 2>&1 &
     )
 }
 
@@ -132,9 +135,16 @@ EOF
 # one. A CLI that cannot report a version might be fully capable and simply
 # too old to say so; a CLI that reports 1.8.x is definitely behind. Saying
 # "your CLI is too old" to the first user asserts something unmeasured.
+#
+# $2, when given (even empty), is the version the caller already read, so the
+# session start does not start the CLI twice to learn it.
 thinqos_warn_if_cli_too_old() {
     bin="$1"
-    found="$(thinqos_cli_version "$bin")"
+    if [ "$#" -ge 2 ]; then
+        found="$2"
+    else
+        found="$(thinqos_cli_version "$bin")"
+    fi
     if thinqos_version_at_least "$found" "$THINQOS_MIN_CLI_VERSION"; then
         return 0
     fi

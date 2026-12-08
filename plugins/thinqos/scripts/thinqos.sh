@@ -2,16 +2,15 @@
 # thinqOS plugin hook dispatcher.
 #
 # The plugin packages hooks; the uv-installed thinqos CLI performs the work.
-# Fail open: a missing CLI prints an install hint and never blocks a session.
-#
-# Resolution order (TOS-1649): the canonical `thinqos` CLI first, then the
-# retired `thinqos-harvest` name so machines that have not upgraded the uv
-# tool yet keep priming/capturing instead of silently no-oping.
+# Fail open: a missing or broken CLI never blocks a session. The hook repairs
+# it in the background and tells the person once (TOS-8289, lib-cli.sh).
 
 # Resolved at runtime from the host-supplied plugin root, so the linter
-# cannot follow it. lib-host.sh is linted on its own.
+# cannot follow it. Both libraries are linted on their own.
 # shellcheck source=/dev/null
 . "${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}/scripts/lib-host.sh"
+# shellcheck source=/dev/null
+. "${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}/scripts/lib-cli.sh"
 
 # TOS-2773: yield to the CLI's own hooks where the CLI is the reliable wiring,
 # so prime/resume/capture each run once rather than twice.
@@ -19,26 +18,10 @@ if thinqos_should_stand_down; then
     exit 0
 fi
 
-# Windows (Git Bash): the CLI installs a thinqos.cmd launcher because uv's own
-# thinqos.exe is unsigned and Application Control may block it. Prefer it.
-BIN=""
-if [ -f "$HOME/.local/bin/thinqos.cmd" ]; then
-    BIN="$HOME/.local/bin/thinqos.cmd"
-fi
+# Windows (Git Bash) prefers the thinqos.cmd launcher; see thinqos_find_cli.
+BIN="$(thinqos_find_cli)"
 if [ -z "$BIN" ]; then
-    BIN="$(command -v thinqos 2>/dev/null)"
-fi
-if [ -z "$BIN" ] && [ -x "$HOME/.local/bin/thinqos" ]; then
-    BIN="$HOME/.local/bin/thinqos"
-fi
-if [ -z "$BIN" ]; then
-    BIN="$(command -v thinqos-harvest 2>/dev/null)"
-fi
-if [ -z "$BIN" ] && [ -x "$HOME/.local/bin/thinqos-harvest" ]; then
-    BIN="$HOME/.local/bin/thinqos-harvest"
-fi
-if [ -z "$BIN" ]; then
-    echo "thinqos plugin: CLI not found. Install it with: uv tool install thinqos" >&2
+    thinqos_cli_unhealthy missing
     exit 0
 fi
 
@@ -51,20 +34,35 @@ if [ -z "$kind" ]; then
 fi
 shift
 
+# Capture prints nothing of its own, so its stdout can carry the result of a
+# background repair to the person. Prime and resume stdout belongs to the CLI.
+case "$kind" in
+    capture | capture-incremental) thinqos_deliver_pending_notice ;;
+esac
+
 if [ "$kind" = "prime-session" ]; then
     # TOS-4490: the plugin auto-updates onto every installed machine; the CLI
     # only moves when someone runs the upgrade. Say so once per session, on
     # stderr, rather than letting new hooks fail silently against an old CLI.
     # SessionStart is the only place this runs - per-capture warnings would be
     # noise nobody reads. Never blocks: this stays exit-0 either way.
-    thinqos_warn_if_cli_too_old "$BIN"
+    found_version="$(thinqos_cli_version "$BIN")"
+    # Only a CLI that cannot report a version can be broken; check it runs.
+    if [ -z "$found_version" ] && ! thinqos_cli_runs "$BIN"; then
+        thinqos_cli_unhealthy broken
+        exit 0
+    fi
+    thinqos_warn_if_cli_too_old "$BIN" "$found_version"
     ("$BIN" hook self-update >/dev/null 2>&1 &)
     exec "$BIN" hook prime "$@"
 fi
 
 # Marketplace and CLI updates are independent. Do not turn an unknown hook
-# command into a blocking Claude Code failure.
+# command into a blocking Claude Code failure. A failure here is either a CLI
+# that predates this hook or one that cannot start at all; only the second is
+# worth repairing, and a healthy CLI never pays for telling them apart.
 if ! "$BIN" hook "$kind" --help >/dev/null 2>&1; then
+    thinqos_cli_runs "$BIN" || thinqos_cli_unhealthy broken
     exit 0
 fi
 

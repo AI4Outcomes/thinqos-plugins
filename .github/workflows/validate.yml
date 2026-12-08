@@ -63,6 +63,12 @@ jobs:
         # shell and breaks in dash must fail here rather than in a session.
         run: dash tests/test-cli-compat.sh
 
+      - name: CLI health check and repair tests
+        # Fake CLIs and a fake uv in a temporary sandbox; dash again. The
+        # Windows cases (launcher, files in use) run only under Git Bash on
+        # Windows and are skipped here.
+        run: HOOK_SHELL=dash dash tests/test-cli-repair.sh
+
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
