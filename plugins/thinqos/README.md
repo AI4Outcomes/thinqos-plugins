@@ -6,7 +6,7 @@ thinqOS gives your AI a Mind of your own: what you have told it, what you decide
 
 - **Connection to thinqOS** (`mcp.json`): one server, `https://app.thinqos.com/mcp`. You sign in with your thinqOS account the first time a tool is used. No keys or secrets are stored in the plugin.
 - **Skill** (`skills/remembering`): tells the assistant when to look something up in your Mind, when to ask it before acting, and when to save what it learned.
-- **Hooks for Claude Code** (`.claude-plugin/hooks.json`): bring relevant memory in at the start of a session and with each prompt, and save the session to your Mind as you work. They run the thinqOS command-line tool, which you install once with `uv tool install thinqos` and `thinqos install`. On Codex the command-line tool installs its own hooks, so this plugin adds none there.
+- **Hooks for Claude Code** (`.claude-plugin/hooks.json`): bring relevant memory in at the start of a session and with each prompt, and save the session to your Mind as you work. They run the thinqOS command-line tool, which you install once with `uv tool install thinqos` and `thinqos install`. If that tool goes missing or stops working, the hooks reinstall it in the background and tell you whether that worked. On Codex the command-line tool installs its own hooks, so this plugin adds none there.
 
 ## ChatGPT compatibility
 

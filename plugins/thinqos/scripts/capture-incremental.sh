@@ -10,9 +10,11 @@
 # usable stat) runs the engine, which performs the authoritative check.
 
 # Resolved at runtime from the host-supplied plugin root, so the linter
-# cannot follow it. lib-host.sh is linted on its own.
+# cannot follow it. Both libraries are linted on their own.
 # shellcheck source=/dev/null
 . "${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}/scripts/lib-host.sh"
+# shellcheck source=/dev/null
+. "${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}/scripts/lib-cli.sh"
 
 json=$(cat)
 
@@ -21,6 +23,10 @@ json=$(cat)
 if thinqos_should_stand_down; then
     exit 0
 fi
+
+# TOS-8289: this hook prints nothing of its own, so it is where the result of
+# a background repair of the CLI reaches the person. One file test when idle.
+thinqos_deliver_pending_notice
 
 iv="${THINQOS_INCREMENTAL_MIN_INTERVAL_S:-90}"
 case "$iv" in
@@ -49,26 +55,12 @@ if [ -n "$iv" ]; then
     fi
 fi
 
-# Resolution order (TOS-1649): canonical `thinqos` first, retired
-# `thinqos-harvest` as fallback for machines that have not upgraded yet.
-# Windows (Git Bash): prefer the thinqos.cmd launcher; see thinqos.sh.
-BIN=""
-if [ -f "$HOME/.local/bin/thinqos.cmd" ]; then
-    BIN="$HOME/.local/bin/thinqos.cmd"
-fi
+# Resolution order and the Windows launcher: see thinqos_find_cli. A CLI that
+# is present but broken is found by the prime and Stop hooks, which already
+# start it; starting it here on every tool call would cost every turn.
+BIN="$(thinqos_find_cli)"
 if [ -z "$BIN" ]; then
-    BIN="$(command -v thinqos 2>/dev/null)"
-fi
-if [ -z "$BIN" ] && [ -x "$HOME/.local/bin/thinqos" ]; then
-    BIN="$HOME/.local/bin/thinqos"
-fi
-if [ -z "$BIN" ]; then
-    BIN="$(command -v thinqos-harvest 2>/dev/null)"
-fi
-if [ -z "$BIN" ] && [ -x "$HOME/.local/bin/thinqos-harvest" ]; then
-    BIN="$HOME/.local/bin/thinqos-harvest"
-fi
-if [ -z "$BIN" ]; then
+    thinqos_cli_unhealthy missing
     exit 0
 fi
 # No THINQOS_BASE_URL default: see thinqos.sh.

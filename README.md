@@ -202,6 +202,15 @@ and [Terms of Service](https://thinqos.com/terms).
 
 - The plugin auto-updates via the marketplace; the CLI self-updates daily
   (stamp-gated) from the SessionStart hook.
+- If the CLI goes missing or stops starting, the Claude Code hooks reinstall it
+  in the background with `uv tool install --force --link-mode copy thinqos`,
+  at most once every six hours, and tell you in the session whether that
+  worked. Your settings and key live outside the tool, so a reinstall keeps
+  them. It waits while the CLI is upgrading itself, and on Windows while another
+  program, such as an open Codex session, is running the tool. Set
+  `THINQOS_PLUGIN_NO_REPAIR=1` to be told the command instead. The last attempt's log is
+  `~/.local/state/thinqos-plugin/repair.log`. Codex runs the CLI's own hooks,
+  so this does not apply there.
 - Codex users: keep using `thinqos install --client codex`; the marketplace
   owns MCP, while the CLI resolves the paired connection and owns native hooks.
 - To select another deployment, use `thinqos install --client codex --base-url <URL>`
