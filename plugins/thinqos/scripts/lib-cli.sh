@@ -37,6 +37,18 @@ THINQOS_REPAIR_COMMAND="uv tool install --force --link-mode copy thinqos"
 
 THINQOS_NOTICE_SHOWN=""
 
+# Who is asking, for the messages that name a host. The Claude Code plugin
+# leaves these unset; the Codex guard (codex-guard.sh) sets them.
+thinqos_client_name() {
+    printf '%s
+' "${THINQOS_CLIENT_NAME:-Claude Code}"
+}
+
+thinqos_client_id() {
+    printf '%s
+' "${THINQOS_CLIENT_ID:-claude}"
+}
+
 thinqos_is_windows() {
     # THINQOS_PLUGIN_PLATFORM lets the tests exercise either branch anywhere.
     case "${THINQOS_PLUGIN_PLATFORM:-}" in
@@ -366,7 +378,7 @@ thinqos_cli_unhealthy() {
     if [ "$_tq_reason" = missing ] && ! thinqos_was_set_up; then
         if ! thinqos_is_fresh "$_tq_state/setup-notice" "${THINQOS_SETUP_NOTICE_INTERVAL_S:-604800}"; then
             : >"$_tq_state/setup-notice"
-            thinqos_show_notice "thinqOS: the thinqOS command-line tool is not installed on this computer, so your Mind is not recalled or saved in Claude Code. To set it up, run this in a terminal: uvx thinqos install --client claude"
+            thinqos_show_notice "thinqOS: the thinqOS command-line tool is not installed on this computer, so your Mind is not recalled or saved in $(thinqos_client_name). To set it up, run this in a terminal: uvx thinqos install --client $(thinqos_client_id)"
         fi
         thinqos_repair_unlock "$_tq_state"
         return 0
@@ -390,7 +402,7 @@ thinqos_cli_unhealthy() {
         # as soon as the other program lets go. Only the notice is limited.
         if ! thinqos_is_fresh "$_tq_state/busy-notice" "$_tq_interval"; then
             : >"$_tq_state/busy-notice"
-            thinqos_show_notice "thinqOS: $_tq_problem Another program on this computer is still using it, so it was not reinstalled yet; that is tried again automatically. To fix it now, close other apps that use thinqOS, such as Codex, and then run this in a terminal: $THINQOS_REPAIR_COMMAND"
+            thinqos_show_notice "thinqOS: $_tq_problem Another program on this computer is still using it, so it was not reinstalled yet; that is tried again automatically. To fix it now, close other apps that use thinqOS, such as Codex or Claude Code, and then run this in a terminal: $THINQOS_REPAIR_COMMAND"
         fi
         thinqos_repair_unlock "$_tq_state"
         return 0

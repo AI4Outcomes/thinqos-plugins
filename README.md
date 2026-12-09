@@ -209,8 +209,19 @@ and [Terms of Service](https://thinqos.com/terms).
   them. It waits while the CLI is upgrading itself, and on Windows while another
   program, such as an open Codex session, is running the tool. Set
   `THINQOS_PLUGIN_NO_REPAIR=1` to be told the command instead. The last attempt's log is
-  `~/.local/state/thinqos-plugin/repair.log`. Codex runs the CLI's own hooks,
-  so this does not apply there.
+  `~/.local/state/thinqos-plugin/repair.log`.
+- Codex has the same repair without this plugin. `thinqos install --client codex`
+  copies the repair scripts to `~/.config/thinqos/codex-guard/` (outside the tool
+  environment that breaks) and points the Codex hooks at them. A hook runs the
+  CLI exactly as before; only when the CLI cannot start does the guard reinstall
+  it, with the same lock, six-hour limit and waits as above, sharing that state
+  directory. The result is shown as a hook `systemMessage`, which Codex's hook
+  output format provides; if a Codex version does not display it, the repair
+  still runs and its log is the same `repair.log`. The guard needs a POSIX `sh`,
+  as the Codex hook commands already do. Because the hook commands change, Codex
+  asks you to trust them again once: type `/hooks` in `codex` and trust User
+  config. Run `thinqos install --client codex` on a computer set up before this
+  version to get the guard.
 - Codex users: keep using `thinqos install --client codex`; the marketplace
   owns MCP, while the CLI resolves the paired connection and owns native hooks.
 - To select another deployment, use `thinqos install --client codex --base-url <URL>`
