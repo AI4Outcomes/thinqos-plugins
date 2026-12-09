@@ -572,6 +572,141 @@ if [ "${THINQOS_TEST_REAL_UV:-}" = "1" ]; then
     fi
 fi
 
+echo "== the Codex guard runs the CLI as before and repairs it when it is dead (TOS-8289)"
+cat >"$tmp/fakes/readsin" <<'SH'
+#!/bin/sh
+case "$1" in
+    --help) exit 0 ;;
+esac
+cat >"$HOME/cli-stdin"
+echo '{"cli": "ran"}'
+exit 0
+SH
+cat >"$tmp/fakes/failhook" <<'SH'
+#!/bin/sh
+case "$1" in
+    --help) exit 0 ;;
+esac
+echo "hook failed on its own" >&2
+exit 3
+SH
+chmod +x "$tmp/fakes/readsin" "$tmp/fakes/failhook"
+
+# install_guard: lay the guard out the way `thinqos install` does.
+install_guard() {
+    mkdir -p "$SB/guard/scripts"
+    cp "$PLUGIN/scripts/codex-guard.sh" "$SB/guard/thinqos"
+    for lib in lib-host.sh lib-cli.sh repair-cli.sh; do
+        cp "$PLUGIN/scripts/$lib" "$SB/guard/scripts/$lib"
+    done
+    # The guard must not lean on the plugin's own location.
+    export CLAUDE_PLUGIN_ROOT="$SB/not-the-plugin"
+}
+# run_guard [ARGS]: runs the guard with empty stdin; sets OUT and RC.
+run_guard() {
+    assert_sandboxed
+    OUT="$("$HOOK_SHELL" "$SB/guard/thinqos" "$@" </dev/null 2>"$SB/stderr")"
+    RC=$?
+}
+
+new_sandbox guard-healthy
+install_guard
+use_cli readsin
+OUT="$(printf '{"session_id":"s1"}' | "$HOOK_SHELL" "$SB/guard/thinqos" hook capture --source openai.com/codex 2>"$SB/stderr")"
+RC=$?
+check "a healthy CLI gets the hook's stdin and its output passes through" \
+    eval '[ "$RC" -eq 0 ] && [ "$OUT" = "{\"cli\": \"ran\"}" ] && [ "$(cat "$HOME/cli-stdin")" = "{\"session_id\":\"s1\"}" ]'
+check "uv is not called" [ "$(uv_calls)" = 0 ]
+check "no repair state is written" [ ! -e "$THINQOS_PLUGIN_STATE_DIR/last-attempt" ]
+run_guard something-else
+check "a call that is not a hook does nothing" eval '[ "$RC" -eq 0 ] && [ -z "$OUT" ]'
+
+new_sandbox guard-hook-fails
+install_guard
+use_cli failhook
+run_guard hook prime
+check "a hook failure on a CLI that runs keeps its exit status" [ "$RC" -eq 3 ]
+check "and is not repaired" [ "$(uv_calls)" = 0 ]
+
+new_sandbox guard-broken
+install_guard
+use_cli broken
+run_guard hook prime
+check "a dead CLI exits 0" [ "$RC" -eq 0 ]
+check "says it in one message naming the fix" is_one_notice
+check "the message says it had stopped working" out_has "had stopped working"
+check "the message says it works again" out_has "has been reinstalled and works again"
+check "uv ran the documented reinstall" [ "$(cat "$HOME/uv-calls")" = "$REPAIR_ARGS" ]
+check "the lock is released" no_lock
+check "the repair keeps a log" grep -q "uv exit status: 0" "$THINQOS_PLUGIN_STATE_DIR/repair.log"
+run_guard hook prime
+check "the repaired CLI runs on the next hook" [ "$OUT" = '{"cli": "ran"}' ]
+
+new_sandbox guard-quiet
+install_guard
+use_cli broken
+run_guard hook capture --source openai.com/codex
+check "the first dead hook repairs" [ "$(uv_calls)" = 1 ]
+use_cli broken
+run_guard hook capture --source openai.com/codex
+check "a second inside the interval says nothing and does not retry" \
+    eval '[ -z "$OUT" ] && [ "$(uv_calls)" = 1 ]'
+
+new_sandbox guard-uv-fails
+install_guard
+use_cli broken
+echo fail >"$HOME/uv-mode"
+run_guard hook prime
+check "a failed reinstall says so" out_has "Reinstalling it automatically did not work"
+check "and names the exact command" out_has "run this in a terminal: uv $REPAIR_ARGS"
+
+new_sandbox guard-missing
+install_guard
+run_guard hook resume
+check "a missing CLI on a set-up computer is repaired" is_one_notice
+check "the message says it was missing" out_has "was missing"
+check "uv ran the documented reinstall" [ "$(cat "$HOME/uv-calls")" = "$REPAIR_ARGS" ]
+
+new_sandbox guard-never-set-up
+install_guard
+rm -rf "$HOME/.config/thinqos"
+run_guard hook prime
+check "a computer that never had the CLI is not given one" [ "$(uv_calls)" = 0 ]
+check "it is told to set up Codex, not Claude Code" \
+    eval 'printf "%s" "$OUT" | grep -q "install --client codex" && ! printf "%s" "$OUT" | grep -q "Claude Code"'
+
+new_sandbox guard-pending
+install_guard
+use_cli healthy
+mkdir -p "$THINQOS_PLUGIN_STATE_DIR"
+echo "thinqOS: test result" >"$THINQOS_PLUGIN_STATE_DIR/notice"
+run_guard hook prime
+check "prime never mixes a waiting notice into the CLI's output" [ "$OUT" = '{"cli": "ran"}' ]
+run_guard hook capture --source openai.com/codex
+check "a capture hook shows the waiting result" out_has '{"systemMessage": "thinqOS: test result"}'
+check "and consumes it" [ ! -e "$THINQOS_PLUGIN_STATE_DIR/notice" ]
+
+new_sandbox guard-upgrade
+install_guard
+use_cli broken
+mkdir -p "$SB/thinqos-upgrade-backup"
+: >"$SB/thinqos-upgrade-backup/upgrade.lock"
+run_guard hook prime
+check "stands down while the CLI's own upgrade runs" eval '[ -z "$OUT" ] && [ "$(uv_calls)" = 0 ]'
+
+echo "== the plugin yields to guard-wired Codex hooks"
+new_sandbox guard-standdown
+cat >"$SB/hooks.json" <<'JSON'
+{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "THINQOS_BASE_URL='https://app.thinqos.com' THINQOS_HOOK_OWNER=codex sh \"C:/Users/x/.config/thinqos/codex-guard/thinqos\" hook capture --source openai.com/codex"}]}]}}
+JSON
+standdown() {
+    CODEX_HOOKS_PATH="$SB/hooks.json" CLAUDE_PLUGIN_ROOT="$SB/.codex/plugins/thinqos" \
+        "$HOOK_SHELL" -c ". '$PLUGIN/scripts/lib-host.sh'; thinqos_should_stand_down"
+}
+check "a quoted guard command counts as the CLI's wiring" standdown
+echo '{"hooks": {}}' >"$SB/hooks.json"
+check "an empty hooks file does not" eval '! standdown'
+
 echo
 if [ "$failures" -eq 0 ]; then
     echo "all cli-repair checks passed"

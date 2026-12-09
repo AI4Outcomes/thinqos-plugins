@@ -38,7 +38,7 @@ thinqos_should_stand_down() {
     [ "$(thinqos_host)" = "codex" ] || return 1
     codex_hooks="${CODEX_HOOKS_PATH:-$HOME/.codex/hooks.json}"
     [ -f "$codex_hooks" ] || return 1
-    grep -qE '(thinqos|thinqos-harvest)[^"]* hook ' "$codex_hooks" 2>/dev/null
+    grep -qE '(thinqos|thinqos-harvest)([^"]|\\")* hook ' "$codex_hooks" 2>/dev/null
 }
 
 # Run "$@" detached, reading stdin from $1_FILE, so the hook returns
