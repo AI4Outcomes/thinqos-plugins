@@ -179,12 +179,43 @@ thinqos_repair_state_dir() {
 # 0 when $1 exists and was modified less than $2 seconds ago.
 thinqos_is_fresh() {
     [ -e "$1" ] || return 1
-    # GNU form first; see capture-incremental.sh for why the order matters.
+    # GNU form FIRST: on Linux `stat -f %m` can succeed and print a MOUNT POINT,
+    # which would mask the BSD fallback. `stat -c` errors cleanly on BSD/macOS.
     _tq_mtime="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)"
     case "$_tq_mtime" in
         '' | *[!0-9]*) return 1 ;;
     esac
     [ $(($(date +%s) - _tq_mtime)) -lt "$2" ]
+}
+
+# 0 when the CLI already took a mid-session snapshot of the session in hook input
+# $1 inside the debounce window, so starting Python would only find that out.
+# PostToolUse runs after every tool call, and on Windows that start takes a second
+# on an idle computer and many on a busy one (COM-1417). The CLI stamps one file
+# per session, named by the sha1 of the transcript path, in the state directory
+# of the account it posts to (incremental.py, accountscope.py); the first path is
+# where releases before per-account state put it. Anything uncertain returns 1,
+# and the CLI makes the real check.
+thinqos_capture_is_recent() {
+    _tq_iv="${THINQOS_INCREMENTAL_MIN_INTERVAL_S:-90}"
+    case "$_tq_iv" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    # The path is a JSON string: a Windows path arrives with its backslashes doubled.
+    _tq_path="$(printf '%s' "$1" | sed -n \
+        -e '/"transcript_path"[[:space:]]*:[[:space:]]*"/{' \
+        -e 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' \
+        -e 's/\\\\/\\/g' -e p -e '}')"
+    [ -n "$_tq_path" ] || return 1
+    # sha1sum first: on Windows shasum is a Perl script and slow to start.
+    _tq_digest="$(printf '%s' "$_tq_path" | { sha1sum 2>/dev/null || shasum 2>/dev/null; })"
+    _tq_digest="${_tq_digest%% *}"
+    [ -n "$_tq_digest" ] || return 1
+    for _tq_stamp in "$HOME/.config/thinqos/debounce/$_tq_digest" \
+        "$HOME"/.config/thinqos/accounts/v1/*/debounce/"$_tq_digest"; do
+        thinqos_is_fresh "$_tq_stamp" "$_tq_iv" && return 0
+    done
+    return 1
 }
 
 # Print a message to the person, once per hook run. Claude Code shows a hook's

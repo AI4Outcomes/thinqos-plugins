@@ -48,13 +48,27 @@ case "$kind" in
         ;;
 esac
 
+# Codex runs this after every tool call and waits for it, so skip the CLI while it
+# would only find its last snapshot is recent (COM-1417).
+payload=""
+if [ "$kind" = capture-incremental ]; then
+    payload="$(cat)"
+    if thinqos_capture_is_recent "$payload"; then
+        exit 0
+    fi
+fi
+
 BIN="$(thinqos_find_cli)"
 if [ -z "$BIN" ]; then
     thinqos_cli_unhealthy missing
     exit 0
 fi
 
-"$BIN" "$@"
+if [ "$kind" = capture-incremental ]; then
+    printf '%s' "$payload" | "$BIN" "$@"
+else
+    "$BIN" "$@"
+fi
 rc=$?
 if [ "$rc" -eq 0 ]; then
     exit 0
