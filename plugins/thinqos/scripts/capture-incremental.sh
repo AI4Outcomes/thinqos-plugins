@@ -28,31 +28,8 @@ fi
 # a background repair of the CLI reaches the person. One file test when idle.
 thinqos_deliver_pending_notice
 
-iv="${THINQOS_INCREMENTAL_MIN_INTERVAL_S:-90}"
-case "$iv" in
-    ''|*[!0-9]*) iv="" ;;
-esac
-if [ -n "$iv" ]; then
-    tp=$(printf '%s' "$json" | sed -n \
-        's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-    if [ -n "$tp" ]; then
-        digest=$(printf '%s' "$tp" | (shasum 2>/dev/null || sha1sum) | cut -c1-40)
-        stamp="$HOME/.config/thinqos/debounce/$digest"
-        if [ -n "$digest" ] && [ -f "$stamp" ]; then
-            now=$(date +%s)
-            # GNU form FIRST: on Linux `stat -f %m` can succeed and print a
-            # MOUNT POINT (non-numeric, exit 0, coreutils-version-dependent),
-            # which would mask the BSD fallback. `stat -c` errors cleanly on
-            # BSD/macOS, so this order is unambiguous on both.
-            mt=$(stat -c %Y "$stamp" 2>/dev/null || stat -f %m "$stamp" 2>/dev/null)
-            case "$mt" in
-                ''|*[!0-9]*) mt="" ;;
-            esac
-            if [ -n "$mt" ] && [ $((now - mt)) -lt "$iv" ]; then
-                exit 0
-            fi
-        fi
-    fi
+if thinqos_capture_is_recent "$json"; then
+    exit 0
 fi
 
 # Resolution order and the Windows launcher: see thinqos_find_cli. A CLI that

@@ -694,6 +694,56 @@ mkdir -p "$SB/thinqos-upgrade-backup"
 run_guard hook prime
 check "stands down while the CLI's own upgrade runs" eval '[ -z "$OUT" ] && [ "$(uv_calls)" = 0 ]'
 
+echo "== a recent snapshot is found where the CLI records it, without starting the CLI (COM-1417)"
+# The CLI names the stamp by the sha1 of the path as the system writes it, and the
+# host sends that path as JSON, so a Windows path arrives with its backslashes doubled.
+stamp_for() {
+    mkdir -p "$1"
+    : >"$1/$(printf '%s' "$2" | { sha1sum 2>/dev/null || shasum; } | cut -c1-40)"
+}
+# run_tool_hook HOOK JSON_PATH: one PostToolUse through the plugin or the Codex guard.
+run_tool_hook() {
+    assert_sandboxed
+    printf '{"session_id":"s1","transcript_path":"%s","tool_input":{"command":"echo \\"transcript_path\\""}}' "$2" >"$SB/payload"
+    case "$1" in
+        plugin) "$HOOK_SHELL" "$PLUGIN/scripts/capture-incremental.sh" <"$SB/payload" >/dev/null 2>"$SB/stderr" ;;
+        guard) "$HOOK_SHELL" "$SB/guard/thinqos" hook capture-incremental --source openai.com/codex <"$SB/payload" >/dev/null 2>"$SB/stderr" ;;
+    esac
+    RC=$?
+}
+# The plugin starts the CLI in the background, so give it time to show up.
+cli_ran() {
+    waited=0
+    while [ ! -s "$HOME/cli-calls" ]; do
+        [ "$waited" -lt "$1" ] || return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+for hook in plugin guard; do
+    new_sandbox "recent-$hook"
+    # Only for the guard: it points CLAUDE_PLUGIN_ROOT away from the plugin.
+    [ "$hook" != guard ] || install_guard
+    use_cli healthy
+    account="$HOME/.config/thinqos/accounts/v1/abc123/debounce"
+    run_tool_hook "$hook" "/work/none.jsonl"
+    check "$hook: no snapshot yet, so the CLI runs" eval '[ "$RC" -eq 0 ] && cli_ran 15'
+    rm -f "$HOME/cli-calls"
+    stamp_for "$account" "/work/s1.jsonl"
+    run_tool_hook "$hook" "/work/s1.jsonl"
+    check "$hook: a recent snapshot skips the CLI" eval '[ "$RC" -eq 0 ] && ! cli_ran 2'
+    stamp_for "$account" 'C:\Users\x\s2.jsonl'
+    run_tool_hook "$hook" 'C:\\Users\\x\\s2.jsonl'
+    check "$hook: and so does one for a Windows path" eval '! cli_ran 2'
+    stamp_for "$HOME/.config/thinqos/debounce" "/work/s3.jsonl"
+    run_tool_hook "$hook" "/work/s3.jsonl"
+    check "$hook: and one an older release recorded" eval '! cli_ran 2'
+    export THINQOS_INCREMENTAL_MIN_INTERVAL_S=0
+    run_tool_hook "$hook" "/work/s1.jsonl"
+    check "$hook: once the interval has passed the CLI runs again" cli_ran 15
+    unset THINQOS_INCREMENTAL_MIN_INTERVAL_S
+done
+
 echo "== the plugin yields to guard-wired Codex hooks"
 new_sandbox guard-standdown
 cat >"$SB/hooks.json" <<'JSON'
