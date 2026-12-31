@@ -117,6 +117,40 @@ thinqos_find_cli() {
     return 1
 }
 
+# Set BIN to the CLI to run, or to nothing: thinqos_find_cli without its
+# subshells where the answer is the usual one. Every hook runs this while the
+# person waits, and on a busy Windows computer each subshell or helper program
+# takes a second or two to start (COM-1417).
+thinqos_set_bin() {
+    BIN="$HOME/.local/bin/thinqos.cmd"
+    if [ -n "${UV_TOOL_BIN_DIR:-}${XDG_BIN_HOME:-}" ] || [ ! -f "$BIN" ]; then
+        BIN="$(thinqos_find_cli)"
+    fi
+}
+
+# Run the CLI at $BIN with "$@". The Windows launcher is a batch file with one
+# command in it, so run that command here instead of starting cmd.exe to read
+# it. A launcher that says anything else is run as it is.
+thinqos_run_cli() {
+    case "$BIN" in
+        *.cmd)
+            _tq_line=""
+            { IFS= read -r _tq_line && IFS= read -r _tq_line; } <"$BIN" 2>/dev/null
+            case "$_tq_line" in
+                '"'*'\python.exe" -m thinqos_capture %*'*)
+                    _tq_line="${_tq_line#?}"
+                    _tq_line="${_tq_line%%\"*}"
+                    if [ -f "$_tq_line" ]; then
+                        "$_tq_line" -m thinqos_capture "$@"
+                        return $?
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+    "$BIN" "$@"
+}
+
 # Print an absolute uv, or nothing. Hooks run in a non-login shell that often
 # lacks uv's directory on PATH, so look where its installers put it.
 thinqos_find_uv() {
@@ -170,6 +204,30 @@ thinqos_cli_runs() {
     thinqos_run_bounded "${THINQOS_HEALTH_TIMEOUT_S:-5}" "$1" --help >/dev/null 2>&1
     _tq_rc=$?
     [ "$_tq_rc" -eq 0 ] || [ "$_tq_rc" -eq 124 ]
+}
+
+# Tell the CLI when the host started this hook, so its lookup ends inside the
+# host's limit even when this shell and Python were slow to start (COM-1417).
+# EPOCHSECONDS costs no process (bash 5, which is Git Bash's sh). A shell
+# without it leaves the CLI counting from its own start, as before. Always set,
+# so a value inherited from an outer hook never reaches the CLI.
+thinqos_mark_hook_start() {
+    # shellcheck disable=SC3028 # empty in a shell without it, on purpose
+    THINQOS_HOOK_STARTED_AT="${EPOCHSECONDS:-}"
+    export THINQOS_HOOK_STARTED_AT
+}
+
+# The CLI ran a hook to the end just now. Touching a file starts no process.
+thinqos_mark_cli_ok() {
+    _tq_state="${THINQOS_PLUGIN_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/thinqos-plugin}"
+    [ -d "$_tq_state" ] || mkdir -p "$_tq_state" 2>/dev/null || return 0
+    # `true`, not `:`: a failed redirection on a special builtin ends the shell.
+    { true >"$_tq_state/cli-ok"; } 2>/dev/null
+    return 0
+}
+
+thinqos_cli_ok_recently() {
+    thinqos_is_fresh "$(thinqos_repair_state_dir)/cli-ok" "${THINQOS_CLI_OK_S:-3600}"
 }
 
 thinqos_repair_state_dir() {

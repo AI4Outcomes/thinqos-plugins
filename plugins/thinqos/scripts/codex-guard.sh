@@ -21,7 +21,12 @@
 #
 # Fail open: nothing here makes a hook fail that the CLI itself would not.
 
-here="$(cd "$(dirname "$0")" && pwd)"
+# Codex names this file by its full path; the first two need no subshell.
+case "$0" in
+    [A-Za-z]:*\\*) here="${0%\\*}" ;;
+    /*) here="${0%/*}" ;;
+    *) here="$(cd "$(dirname "$0")" && pwd)" ;;
+esac
 # lib-cli.sh finds repair-cli.sh through this variable.
 CLAUDE_PLUGIN_ROOT="$here"
 export CLAUDE_PLUGIN_ROOT
@@ -33,6 +38,8 @@ export THINQOS_CLIENT_NAME THINQOS_CLIENT_ID
 . "$here/scripts/lib-host.sh"
 # shellcheck source=/dev/null
 . "$here/scripts/lib-cli.sh"
+
+thinqos_mark_hook_start
 
 if [ "${1:-}" != "hook" ] || [ -z "${2:-}" ]; then
     exit 0
@@ -58,16 +65,16 @@ if [ "$kind" = capture-incremental ]; then
     fi
 fi
 
-BIN="$(thinqos_find_cli)"
+thinqos_set_bin
 if [ -z "$BIN" ]; then
     thinqos_cli_unhealthy missing
     exit 0
 fi
 
 if [ "$kind" = capture-incremental ]; then
-    printf '%s' "$payload" | "$BIN" "$@"
+    printf '%s' "$payload" | thinqos_run_cli "$@"
 else
-    "$BIN" "$@"
+    thinqos_run_cli "$@"
 fi
 rc=$?
 if [ "$rc" -eq 0 ]; then

@@ -35,7 +35,11 @@ thinqos_host() {
 # installed and the plugin is the only wiring).
 thinqos_should_stand_down() {
     [ "${THINQOS_PLUGIN_FORCE_HOOKS:-}" = "1" ] && return 1
-    [ "$(thinqos_host)" = "codex" ] || return 1
+    # thinqos_host's test, without its subshell: this runs on every hook.
+    case "${CLAUDE_PLUGIN_ROOT:-}" in
+        *"/.codex/"*) ;;
+        *) return 1 ;;
+    esac
     codex_hooks="${CODEX_HOOKS_PATH:-$HOME/.codex/hooks.json}"
     [ -f "$codex_hooks" ] || return 1
     grep -qE '(thinqos|thinqos-harvest)([^"]|\\")* hook ' "$codex_hooks" 2>/dev/null
