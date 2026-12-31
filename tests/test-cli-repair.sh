@@ -195,6 +195,86 @@ check "no repair state is written" [ ! -e "$THINQOS_PLUGIN_STATE_DIR/last-attemp
 run_hook thinqos.sh prime
 check "prime passes through" [ "$OUT" = '{"cli": "ran"}' ]
 
+echo "== a prompt starts the CLI once (COM-1417)"
+new_sandbox once
+use_cli healthy
+run_hook thinqos.sh prime
+check "one start, for the hook itself" [ "$(cat "$HOME/cli-calls")" = "hook prime" ]
+run_hook thinqos.sh capture
+sleep 1
+check "Stop after a working prompt skips the check" eval '! grep -q -- "--help" "$HOME/cli-calls"'
+rm -f "$THINQOS_PLUGIN_STATE_DIR/cli-ok"
+run_hook thinqos.sh capture
+check "without a recent success Stop checks first" grep -q "hook capture --help" "$HOME/cli-calls"
+rm -f "$HOME/cli-calls"
+run_hook thinqos.sh resume
+check "resume starts it once too" [ "$(cat "$HOME/cli-calls")" = "hook resume" ]
+
+echo "== the launcher's own command is run without cmd.exe (COM-1417)"
+new_sandbox launcher
+mkdir -p "$SB/py dir" "$HOME/.local/bin"
+if [ -n "$on_windows" ]; then
+    # A real .exe that prints its arguments and exits 0.
+    cp /usr/bin/echo.exe "$SB/py dir/python.exe"
+    launcher_python="$(cygpath -w "$SB/py dir/python.exe")"
+    launcher_rc=0
+else
+    # Off Windows a backslash is an ordinary character in a file name.
+    launcher_python="$SB/py dir/x\\python.exe"
+    printf '#!/bin/sh\necho "$@"\nexit 7\n' >"$launcher_python"
+    chmod +x "$launcher_python"
+    launcher_rc=7
+fi
+printf '@echo off\r\n"%s" -m thinqos_capture %%*\r\nexit /b %%ERRORLEVEL%%\r\n' \
+    "$launcher_python" >"$SB/bin/thinqos.cmd"
+launcher_out="$(
+    # shellcheck source=/dev/null
+    . "$PLUGIN/scripts/lib-host.sh"
+    # shellcheck source=/dev/null
+    . "$PLUGIN/scripts/lib-cli.sh"
+    BIN="$SB/bin/thinqos.cmd"
+    thinqos_run_cli hook prime "two  words" | tr -d '\r'
+    thinqos_run_cli hook prime >/dev/null
+    echo "rc=$?"
+)"
+check "same arguments and exit status" \
+    [ "$launcher_out" = "-m thinqos_capture hook prime two  words
+rc=$launcher_rc" ]
+printf '#!/bin/sh\necho "custom $*"\n' >"$SB/bin/thinqos.cmd"
+chmod +x "$SB/bin/thinqos.cmd"
+if [ -z "$on_windows" ]; then
+    launcher_out="$(
+        # shellcheck source=/dev/null
+        . "$PLUGIN/scripts/lib-host.sh"
+        # shellcheck source=/dev/null
+        . "$PLUGIN/scripts/lib-cli.sh"
+        BIN="$SB/bin/thinqos.cmd"
+        thinqos_run_cli hook prime
+    )"
+    check "a launcher that says something else is run as it is" \
+        [ "$launcher_out" = "custom hook prime" ]
+fi
+: >"$HOME/.local/bin/thinqos.cmd"
+usual="$(
+    # shellcheck source=/dev/null
+    . "$PLUGIN/scripts/lib-host.sh"
+    # shellcheck source=/dev/null
+    . "$PLUGIN/scripts/lib-cli.sh"
+    unset UV_TOOL_BIN_DIR
+    thinqos_set_bin
+    printf '%s|' "$BIN"
+    [ "$BIN" = "$(thinqos_find_cli)" ] && echo same
+)"
+check "the quick way finds the same CLI" [ "$usual" = "$HOME/.local/bin/thinqos.cmd|same" ]
+
+echo "== a broken CLI is still found by a prompt"
+new_sandbox prompt-broken
+use_cli broken
+run_hook thinqos.sh prime
+check "exits 0" [ "$RC" -eq 0 ]
+check "prints exactly one notice" is_one_notice
+check "and repairs it" [ "$(uv_calls)" = 1 ]
+
 echo "== an older CLI without the hook is not mistaken for a broken one"
 new_sandbox old
 use_cli old

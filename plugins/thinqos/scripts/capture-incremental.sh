@@ -35,7 +35,7 @@ fi
 # Resolution order and the Windows launcher: see thinqos_find_cli. A CLI that
 # is present but broken is found by the prime and Stop hooks, which already
 # start it; starting it here on every tool call would cost every turn.
-BIN="$(thinqos_find_cli)"
+thinqos_set_bin
 if [ -z "$BIN" ]; then
     thinqos_cli_unhealthy missing
     exit 0
